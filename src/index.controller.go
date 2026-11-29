@@ -1,6 +1,8 @@
 package src
 
 import (
+	"errors"
+	"grape/src/common/config"
 	"grape/src/common/dto/request"
 	"grape/src/common/dto/response"
 	"net/http"
@@ -11,6 +13,7 @@ import (
 type IndexT interface {
 	Copy(c *gin.Context)
 	GetImages(c *gin.Context)
+	UploadImage(c *gin.Context)
 	DeleteImage(c *gin.Context)
 	GetImageSettings(c *gin.Context)
 	PostImageSettings(c *gin.Context)
@@ -94,4 +97,29 @@ func (c *indexController) PostImageSettings(ctx *gin.Context) {
 func (c *indexController) GetImageSettings(ctx *gin.Context) {
 	res, err := c.service.GetImageSettings(ctx.Param("id"))
 	response.Handler(ctx, http.StatusOK, res, err)
+}
+
+// @Summary UploadImage
+// @Accept multipart/form-data
+// @Produce application/json
+// @Param file formData file true "Image (PNG, JPEG, WebP or GIF)"
+// @Param name formData string false "File name without extension"
+// @Success 201 {object} interface{}
+// @Router /images [post]
+func (c *indexController) UploadImage(ctx *gin.Context) {
+	ctx.Request.Body = http.MaxBytesReader(ctx.Writer, ctx.Request.Body, config.MAX_UPLOAD_SIZE+(1<<20))
+
+	fh, err := ctx.FormFile("file")
+	if err != nil {
+		response.BadRequest(ctx, err)
+		return
+	}
+
+	res, err := c.service.UploadImage(fh, ctx.PostForm("name"))
+	if errors.Is(err, errors.New("invalid upload")) {
+		response.BadRequest(ctx, err)
+		return
+	}
+
+	response.Handler(ctx, http.StatusCreated, res, err)
 }

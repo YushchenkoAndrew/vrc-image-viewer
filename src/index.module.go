@@ -25,6 +25,7 @@ func (c *indexModule) Init() {
 	// c.Route.GET("/", c.Controller.Index)
 	c.Route.POST("/copy", c.Controller.Copy)
 	c.Route.GET("/images", c.Controller.GetImages)
+	c.Route.POST("/images", c.Controller.UploadImage)
 	c.Route.DELETE("/images/:id", c.Controller.DeleteImage)
 	c.Route.GET("/images/:id/settings", c.Controller.GetImageSettings)
 	c.Route.POST("/images/:id/settings", c.Controller.PostImageSettings)

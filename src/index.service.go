@@ -1,18 +1,25 @@
 package src
 
 import (
+	"errors"
 	"fmt"
 	"grape/src/common/config"
 	"grape/src/common/dto/request"
 	"grape/src/common/dto/response"
 	"grape/src/common/helper"
 	"grape/src/common/service"
+	"grape/src/types"
+	"io"
 	"maps"
+	"mime/multipart"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/gin-gonic/gin"
 )
@@ -21,6 +28,7 @@ type IndexService struct {
 	config *config.Config
 	links  map[string]string
 	cache  map[string]string
+	mtx    sync.Mutex
 }
 
 func NewIndexService(s *service.CommonService) *IndexService {
@@ -60,7 +68,7 @@ func (c *IndexService) sync() *IndexService {
 			for _, f := range entries {
 				file := filepath.Join(filepath.Base(c.config.Vrchat.Dst), f.Name())
 
-				if _, ok := c.links[file]; !ok {
+				if _, ok := c.links[helper.Btoa(file)]; !ok {
 					exec.Command("mv", filepath.Join(c.config.Vrchat.Src, d.Name(), f.Name()), filepath.Join(c.config.Vrchat.Dst, f.Name())).Run()
 					c.links[helper.Btoa(file)] = c.compress(file)
 				}
@@ -117,4 +125,58 @@ func (c *IndexService) GetImageSettings(id string) (*response.SettingsResponseDt
 	}
 
 	return nil, fmt.Errorf("Settings for %s doesn't exist", id)
+}
+
+func (c *IndexService) UploadImage(fh *multipart.FileHeader, name string) (gin.H, error) {
+
+	if fh.Size <= 0 || fh.Size > config.MAX_UPLOAD_SIZE {
+		return nil, fmt.Errorf("%w: file must be between 1 byte and %d MB", errors.New("invalid upload"), config.MAX_UPLOAD_SIZE>>20)
+	}
+
+	in, err := fh.Open()
+	if err != nil {
+		return nil, err
+	}
+	defer in.Close()
+
+	// Decide the type from the bytes, not from what the client claims.
+	head := make([]byte, 512)
+	n, _ := io.ReadFull(in, head)
+	ext, ok := types.ImageTypeMap[http.DetectContentType(head[:n])]
+	if !ok {
+		return nil, fmt.Errorf("%w: only PNG, JPEG, WebP and GIF images are accepted", errors.New("invalid upload"))
+	}
+	if _, err := in.Seek(0, io.SeekStart); err != nil {
+		return nil, err
+	}
+
+	base := helper.SanitizeName(name)
+	if base == "" {
+		base = "VRChat_" + time.Now().Format("2006-01-02_15-04-05.000")
+	}
+
+	dir := c.config.Vrchat.Dst
+	out, filename, err := helper.CreateUnique(dir, base, ext)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		os.Remove(out.Name())
+		return nil, err
+	}
+	if err := out.Close(); err != nil {
+		os.Remove(out.Name())
+		return nil, err
+	}
+
+	// Same shape as fill(): "<dst dir name>/<file>", keyed by its base64 id.
+	file := filepath.Join(filepath.Base(dir), filename)
+	id := helper.Btoa(file)
+
+	c.mtx.Lock()
+	c.links[id] = c.compress(file) // also writes the thumbnail
+	c.mtx.Unlock()
+
+	return gin.H{"file": file, "id": id, "name": filename}, nil
 }

@@ -23,6 +23,10 @@ type Config struct {
 
 const (
 	CONFIG_ARG = "config"
+
+	// Keep in sync with MAX_UPLOAD in the frontend. Remember that a reverse proxy in
+	// front of the API (nginx: client_max_body_size) needs to allow this size too.
+	MAX_UPLOAD_SIZE = 64 << 20 // 64 MiB
 )
 
 var config *Config

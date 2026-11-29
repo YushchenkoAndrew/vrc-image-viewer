@@ -9,6 +9,8 @@ import (
 	_ "image/png"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
 
 	"golang.org/x/image/draw"
 )
@@ -85,4 +87,49 @@ func Thumbnail(srcPath, dstPath string, quality int) (bool, error) {
 	}
 
 	return true, nil
+}
+
+var imageExts = []string{".png", ".jpg", ".jpeg", ".webp", ".gif"}
+var unsafeName = regexp.MustCompile(`[^A-Za-z0-9._()-]+`)
+
+// sanitizeName turns user input into a safe base name (no directory, no
+// extension, only [A-Za-z0-9._()-]). It returns "" when nothing usable is left.
+func SanitizeName(name string) string {
+	name = strings.TrimSpace(name)
+	name = name[strings.LastIndexAny(name, `/\`)+1:] // drop any path component
+
+	lower := strings.ToLower(name)
+	for _, ext := range imageExts {
+		if strings.HasSuffix(lower, ext) { // the user typed "photo.png" -> "photo"
+			name = name[:len(name)-len(ext)]
+			break
+		}
+	}
+
+	name = unsafeName.ReplaceAllString(name, "_") // whitespace & URL-hostile chars
+	name = strings.Trim(name, "._-")
+	if len(name) > 120 { // name is pure ASCII at this point, so byte slicing is safe
+		name = strings.TrimRight(name[:120], "._-")
+	}
+	return name
+}
+
+// createUnique atomically creates dir/base+ext, appending _1, _2 … on collision.
+func CreateUnique(dir, base, ext string) (*os.File, string, error) {
+	for i := 0; i < 1000; i++ {
+		filename := base + ext
+		if i > 0 {
+			filename = fmt.Sprintf("%s_%d%s", base, i, ext)
+		}
+
+		f, err := os.OpenFile(filepath.Join(dir, filename), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		if err == nil {
+			return f, filename, nil
+		}
+		if !errors.Is(err, os.ErrExist) {
+			return nil, "", err
+		}
+	}
+
+	return nil, "", fmt.Errorf("no free file name for %q", base)
 }
